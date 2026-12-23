@@ -1,5 +1,6 @@
 <?php
 
+use Modules\Knowledge\Http\Controllers\ArticleController;
 use Illuminate\Support\Facades\Route;
 use App\Training\Routes as ExampleRoutes;
 
@@ -8,3 +9,8 @@ use App\Training\Routes as ExampleRoutes;
 Route::redirect('/modules/knowledge', '/modules/knowledge/examples')
     ->middleware(['auth', 'can:access Knowledge'])->name('modules.knowledge.index');
 ExampleRoutes::register('Knowledge', 'knowledge');
+Route::get(
+    '/modules/knowledge/articles',
+    [ArticleController::class, 'index']
+)->middleware(['auth', 'can:access Knowledge'])
+ ->name('knowledge.articles.index');
