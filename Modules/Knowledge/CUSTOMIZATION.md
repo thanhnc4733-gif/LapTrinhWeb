@@ -36,3 +36,15 @@
 - Dữ liệu kiểm thử đã được rollback.
 - Chưa triển khai quyền bản ghi đầy đủ.
 - Chưa triển khai nội dung, phiên bản và phê duyệt bài viết.
+
+## KNW-AI-01 - Lê Quốc Vinh (LeVinh)
+
+- FR / MF / AC: KNW-FR-06 / KNW-MF-06 / KNW-AC-06.
+- Căn cứ: REQUIREMENTS.md (mục 13.1), AI_REQUIREMENTS_STANDARD.md, ai_contract.json.
+- Phạm vi tuần 1 (nhánh `feature/knowledge-ai-search`):
+  - `ai/semantic_search/experiment_protocol.md`: bản nháp kế hoạch thử nghiệm, khảo sát dữ liệu, cấu hình máy và câu hỏi G0.
+  - `ai/semantic_search/bm25_baseline.py` & `test_bm25_baseline.py`: bản BM25 đơn giản + lọc quyền/phiên bản chạy thử bằng `unittest`.
+  - `ai/semantic_search/README.md` & `.gitignore`.
+- Chưa làm: thu thập/gán nhãn dữ liệu thật, chạy frozen dense, fine-tune model và nối queue/giao diện Laravel.
+- Không sửa code lõi, migration, Docker hay dependency; không gọi API bên ngoài.
+- Trạng thái: nháp tuần 1 (chờ chốt G0 và review).
