@@ -6,6 +6,7 @@ use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 
 class Article extends Model
 {
@@ -26,5 +27,24 @@ class Article extends Model
     public function children(): HasMany
     {
         return $this->hasMany(Article::class, 'parent_id');
+    }
+        // Quan hệ với danh mục bài tri thức
+    public function category(): BelongsTo
+    {
+        return $this->belongsTo(
+            Category::class,
+            'category_id'
+        );
+    }
+
+    // Quan hệ nhiều - nhiều với thẻ từ khóa
+    public function tags(): BelongsToMany
+    {
+        return $this->belongsToMany(
+            Tag::class,
+            'knowledge_article_tags',
+            'article_id',
+            'tag_id'
+        )->withTimestamps();
     }
 }
