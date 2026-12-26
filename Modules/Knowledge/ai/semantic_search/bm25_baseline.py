@@ -1,432 +1,207 @@
-"""Nền tảng Baseline 1 (Okapi BM25) và tầng lọc quyền/phiên bản cho KNW-AI-01.
-
-Truy vết: KNW-FR-06, KNW-MF-06, KNW-AC-06, KNW-AI-01-RQ-01..08.
-
-GIỚI HẠN TRUNG THỰC (Tuần 1 / G0):
-- Đây là Baseline 1 (lexical BM25) và tầng guardrail ACL/phiên bản chạy thuần Python
-  (không cần thư viện ngoài, không gọi API bên thứ ba).
-- ĐÂY KHÔNG PHẢI là mô hình AI tự huấn luyện theo KNW-AI-01-RQ-02.
-- Không sử dụng kết quả trên dữ liệu mẫu unit test để thay thế đánh giá trên tập dữ liệu
-  thật đạt G1/G2.
-"""
-
-from __future__ import annotations
-
-import hashlib
-import json
 import math
 import re
 import unicodedata
 from collections import Counter
-from typing import Any
-
-MODEL_VERSION = "baseline-bm25-v0.1-g0"
-SCHEMA_VERSION = "knw-ai-01.v1-draft"
-
-# Các dấu/từ nối phổ biến khi người dùng đặt câu hỏi nhiều ý (multi-intent).
-_SUBQUERY_SPLIT_RE = re.compile(
-    r"[;?\n]+|\b(?:và|va|đồng thời|dong thoi|cùng với|cung voi|ngoài ra|ngoai ra)\b",
-    flags=re.IGNORECASE,
-)
-
-# Nhóm danh sách dừng rất ngắn để tránh tính nhầm từ nối là tín hiệu khớp chính.
-_STOPWORDS = frozenset(
-    {
-        "la",
-        "va",
-        "cua",
-        "cho",
-        "voi",
-        "tai",
-        "khi",
-        "nao",
-        "the",
-        "co",
-        "khong",
-        "duoc",
-        "trong",
-        "nhu",
-        "cac",
-        "mot",
-        "nhung",
-        "de",
-        "ve",
-        "bi",
-        "thi",
-        "ra",
-        "vao",
-        "tu",
-        "den",
-    }
-)
 
 
-def strip_vietnamese_diacritics(text: str) -> str:
-    """Bỏ dấu tiếng Việt an toàn, bao gồm chuyển đổi riêng ký tự đ/Đ -> d/D."""
+# Bản nháp Baseline 1 (BM25) + lọc quyền/phiên bản cho tuần 1 (KNW-AI-01).
+# Đây chỉ là tìm theo từ khóa để làm mốc so sánh, chưa phải model AI tự fine-tune.
+
+TU_DUNG = {
+    "la", "va", "cua", "cho", "voi", "tai", "khi", "nao", "co",
+    "khong", "duoc", "trong", "nhu", "cac", "mot", "nhung", "de",
+    "ve", "bi", "thi", "ra", "vao", "tu", "den",
+}
+
+
+def bo_dau(text):
+    """Chuyển chữ thường và bỏ dấu tiếng Việt (kể cả chữ đ/Đ)."""
     if not text:
         return ""
-    replaced = text.replace("đ", "d").replace("Đ", "D")
-    decomposed = unicodedata.normalize("NFD", replaced)
-    return "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
+    text = text.replace("đ", "d").replace("Đ", "D")
+    text = unicodedata.normalize("NFD", text)
+    text = "".join(c for c in text if unicodedata.category(c) != "Mn")
+    return re.sub(r"\s+", " ", text.lower()).strip()
 
 
-def normalize_text(text: str) -> str:
-    """Chuẩn hóa chữ thường, bỏ dấu tiếng Việt và gom khoảng trắng."""
-    no_diacritics = strip_vietnamese_diacritics(text).lower()
-    return re.sub(r"\s+", " ", no_diacritics).strip()
+def tach_tu(text, bo_tu_dung=False):
+    """Tách văn bản thành danh sách từ không dấu."""
+    ds_tu = re.findall(r"[a-z0-9]+", bo_dau(text))
+    if not bo_tu_dung:
+        return ds_tu
+    ket_qua = [w for w in ds_tu if w not in TU_DUNG]
+    return ket_qua if ket_qua else ds_tu
 
 
-def tokenize(text: str, drop_stopwords: bool = False) -> list[str]:
-    """Tách token chữ/số không dấu phục vụ đối chiếu cả câu hỏi có dấu và không dấu."""
-    tokens = re.findall(r"[a-z0-9]+", normalize_text(text))
-    if not drop_stopwords:
-        return tokens
-    filtered = [tok for tok in tokens if tok not in _STOPWORDS]
-    return filtered if filtered else tokens
-
-
-def split_subqueries(query: str) -> list[str]:
-    """Tách câu hỏi nhiều ý thành các ý con có nghĩa (tối thiểu 2 token/ý)."""
-    cleaned = query.strip()
-    if not cleaned:
+def tach_y_cau_hoi(cau_hoi):
+    """Tách câu hỏi có nhiều ý theo dấu chấm phẩy, dấu hỏi hoặc từ nối."""
+    cau_hoi = cau_hoi.strip()
+    if not cau_hoi:
         return []
-    parts = [part.strip(" ,.-") for part in _SUBQUERY_SPLIT_RE.split(cleaned)]
-    meaningful = [part for part in parts if len(tokenize(part)) >= 2]
-    return meaningful if len(meaningful) >= 2 else [cleaned]
+    cac_phan = re.split(
+        r"[;?\n]+|\b(?:và|va|đồng thời|dong thoi|cùng với|cung voi)\b",
+        cau_hoi,
+        flags=re.IGNORECASE,
+    )
+    cac_y = [p.strip(" ,.-") for p in cac_phan if len(tach_tu(p)) >= 2]
+    return cac_y if len(cac_y) >= 2 else [cau_hoi]
 
 
-def is_candidate_authorized(
-    candidate: dict[str, Any],
-    user_context: dict[str, Any],
-) -> tuple[bool, str | None]:
-    """Kiểm tra trạng thái công bố, phiên bản hiện hành và ACL của ứng viên.
+def duoc_xem(bai, nguoi_dung):
+    """Kiểm tra bài đã công bố, đúng phiên bản mới nhất và người dùng có quyền xem."""
+    if not nguoi_dung.get("co_quyen_module", False):
+        return False, "khong_co_quyen_module"
 
-    Nguyên tắc fail-closed: thiếu trường hoặc giá trị không hợp lệ đều bị từ chối.
-    """
-    if not user_context.get("has_module_access", False):
-        return False, "module_access_denied"
+    if bai.get("status") != "published":
+        return False, "bai_chua_cong_bo"
 
-    status = candidate.get("status")
-    if status != "published":
-        return False, f"invalid_status:{status or 'missing'}"
+    if bai.get("version_id") is None or bai.get("version_id") != bai.get("published_version_id"):
+        return False, "sai_phien_ban"
 
-    version_id = candidate.get("version_id")
-    published_version_id = candidate.get("published_version_id")
-    if version_id is None or published_version_id is None:
-        return False, "missing_version_pointer"
-    if version_id != published_version_id:
-        return False, "stale_version"
+    user_id = nguoi_dung.get("user_id")
+    roles = set(nguoi_dung.get("roles", []))
+    pham_vi = bai.get("visibility")
+    tac_gia = bai.get("author_id")
+    ds_user = set(bai.get("allowed_user_ids", []))
+    ds_role = set(bai.get("allowed_roles", []))
 
-    user_id = user_context.get("user_id")
-    user_roles = set(user_context.get("roles") or [])
-    visibility = candidate.get("visibility")
-    author_id = candidate.get("author_id")
-    allowed_user_ids = set(candidate.get("allowed_user_ids") or [])
-    allowed_roles = set(candidate.get("allowed_roles") or [])
-
-    if visibility == "public_internal":
+    if pham_vi == "public_internal":
         return True, None
-    if visibility == "role_restricted":
-        if (
-            (user_id is not None and (user_id == author_id or user_id in allowed_user_ids))
-            or bool(user_roles & allowed_roles)
-        ):
+    if pham_vi == "role_restricted":
+        if user_id == tac_gia or user_id in ds_user or bool(roles & ds_role):
             return True, None
-        return False, "acl_role_denied"
-    if visibility == "private":
-        if user_id is not None and (user_id == author_id or user_id in allowed_user_ids):
+        return False, "khong_du_role"
+    if pham_vi == "private":
+        if user_id == tac_gia or user_id in ds_user:
             return True, None
-        return False, "acl_private_denied"
+        return False, "bai_rieng_tu"
 
-    return False, f"unknown_visibility:{visibility}"
+    return False, "khong_ro_quyen"
 
 
-def prefilter_candidates(
-    candidates: list[dict[str, Any]],
-    user_context: dict[str, Any],
-) -> tuple[list[dict[str, Any]], int]:
-    """Lọc ACL, trạng thái công bố và phiên bản hiện hành TRƯỚC khi retrieval.
-
-    Không trả về nội dung/tiêu đề của các bài bị loại để tránh rò rỉ thông tin.
-    """
-    authorized: list[dict[str, Any]] = []
-    filtered_out = 0
-    for candidate in candidates:
-        ok, _ = is_candidate_authorized(candidate, user_context)
+def loc_bai_hop_le(danh_sach_bai, nguoi_dung):
+    """Lọc quyền và phiên bản trước khi chạy tìm kiếm để không lộ bài private/nháp."""
+    hop_le = []
+    bi_loai = 0
+    for bai in danh_sach_bai:
+        ok, _ = duoc_xem(bai, nguoi_dung)
         if ok:
-            authorized.append(candidate)
+            hop_le.append(bai)
         else:
-            filtered_out += 1
-    return authorized, filtered_out
+            bi_loai += 1
+    return hop_le, bi_loai
 
 
-def compute_input_snapshot(
-    query: str,
-    user_context: dict[str, Any],
-    authorized_candidates: list[dict[str, Any]],
-    cutoff: str,
-) -> str:
-    """Tính mã băm SHA-256 cố định của input snapshot để truy vết AIRun."""
-    payload = {
-        "schema_version": SCHEMA_VERSION,
-        "query": normalize_text(query),
-        "cutoff": cutoff,
-        "user_id": user_context.get("user_id"),
-        "roles": sorted(str(r) for r in (user_context.get("roles") or [])),
-        "candidates": sorted(
-            [
-                (
-                    str(c.get("article_id")),
-                    str(c.get("version_id")),
-                    str(c.get("status")),
-                )
-                for c in authorized_candidates
-            ]
-        ),
+def tim_kiem_bm25(cau_hoi, danh_sach_bai, nguoi_dung, top_k=5, nguong=0.35):
+    """Tìm kiếm cơ bản bằng BM25 trên tập bài đã lọc quyền."""
+    cac_y = tach_y_cau_hoi(cau_hoi)
+    tu_cau_hoi = list(dict.fromkeys(tach_tu(cau_hoi, bo_tu_dung=True)))
+    bai_hop_le, so_bi_loai = loc_bai_hop_le(danh_sach_bai, nguoi_dung)
+
+    ket_qua_chung = {
+        "model_version": "baseline-bm25-tuan1",
+        "cac_y": cac_y,
+        "so_bai_bi_loai": so_bi_loai,
     }
-    raw = json.dumps(payload, sort_keys=True, ensure_ascii=False).encode("utf-8")
-    return hashlib.sha256(raw).hexdigest()
 
+    if not tu_cau_hoi:
+        return {**ket_qua_chung, "status": "abstained", "ly_do": "cau_hoi_trong", "results": []}
 
-def _build_snippet(content: str, matched_terms: list[str], max_len: int = 160) -> str:
-    """Trích đoạn ngắn từ nội dung đã được cấp quyền để giải thích khớp ý."""
-    compact = re.sub(r"\s+", " ", content).strip()
-    if len(compact) <= max_len:
-        return compact
+    if not bai_hop_le:
+        return {**ket_qua_chung, "status": "abstained", "ly_do": "khong_co_bai_hop_le", "results": []}
 
-    norm_compact = normalize_text(compact)
-    best_pos = 0
-    for term in matched_terms:
-        pos = norm_compact.find(term)
-        if pos != -1:
-            best_pos = max(0, pos - 30)
-            break
+    # Chuẩn bị danh sách từ cho từng bài (ưu tiên tiêu đề x2)
+    ds_token_bai = []
+    tan_suat_bai = Counter()
+    for bai in bai_hop_le:
+        tu_tieu_de = tach_tu(bai.get("title", ""), bo_tu_dung=True)
+        tu_tag = tach_tu(" ".join([bai.get("category", "")] + bai.get("tags", [])), bo_tu_dung=True)
+        tu_noi_dung = tach_tu(bai.get("content", ""), bo_tu_dung=True)
+        tokens = (tu_tieu_de * 2) + tu_tag + tu_noi_dung
+        ds_token_bai.append(tokens)
+        for tu in set(tokens):
+            tan_suat_bai[tu] += 1
 
-    snippet = compact[best_pos : best_pos + max_len].strip()
-    if best_pos > 0:
-        snippet = "..." + snippet
-    if best_pos + max_len < len(compact):
-        snippet = snippet + "..."
-    return snippet
+    tong_bai = len(bai_hop_le)
+    do_dai_tb = sum(len(t) for t in ds_token_bai) / max(tong_bai, 1)
+    k1, b = 1.5, 0.75
+    tu_theo_y = [set(tach_tu(y, bo_tu_dung=True)) for y in cac_y]
 
+    ds_ket_qua = []
+    for bai, tokens in zip(bai_hop_le, ds_token_bai):
+        if not tokens:
+            continue
+        dem_tu = Counter(tokens)
+        diem = 0.0
+        tu_khop = []
 
-class BM25Baseline:
-    """Baseline 1 (Okapi BM25) chạy nội bộ trên tập ứng viên đã qua lọc ACL/version."""
-
-    def __init__(
-        self,
-        k1: float = 1.5,
-        b: float = 0.75,
-        min_score: float = 0.5,
-        min_overlap_terms: int = 2,
-        min_query_coverage: float = 0.3,
-        title_weight: int = 2,
-    ) -> None:
-        self.k1 = k1
-        self.b = b
-        self.min_score = min_score
-        self.min_overlap_terms = min_overlap_terms
-        self.min_query_coverage = min_query_coverage
-        self.title_weight = title_weight
-
-    def _candidate_tokens(self, candidate: dict[str, Any]) -> list[str]:
-        title_tokens = tokenize(str(candidate.get("title", "")), drop_stopwords=True)
-        taxonomy_parts = [str(candidate.get("category", ""))] + [
-            str(tag) for tag in (candidate.get("tags") or [])
-        ]
-        taxonomy_tokens = tokenize(" ".join(taxonomy_parts), drop_stopwords=True)
-        content_tokens = tokenize(str(candidate.get("content", "")), drop_stopwords=True)
-        return (title_tokens * self.title_weight) + taxonomy_tokens + content_tokens
-
-    def search(
-        self,
-        query: str,
-        candidates: list[dict[str, Any]],
-        user_context: dict[str, Any],
-        cutoff: str,
-        top_k: int = 5,
-    ) -> dict[str, Any]:
-        """Thực hiện tìm kiếm Baseline 1 với pre-filter ACL/version và cơ chế abstain."""
-        subqueries = split_subqueries(query)
-        query_terms = tokenize(query, drop_stopwords=True)
-        authorized, filtered_out_count = prefilter_candidates(candidates, user_context)
-        snapshot = compute_input_snapshot(query, user_context, authorized, cutoff)
-
-        base_response: dict[str, Any] = {
-            "task_id": "KNW-AI-01",
-            "model_version": MODEL_VERSION,
-            "schema_version": SCHEMA_VERSION,
-            "input_snapshot": snapshot,
-            "cutoff": cutoff,
-            "subqueries": subqueries,
-            "filtered_out_count": filtered_out_count,
-        }
-
-        if not query_terms:
-            return {
-                **base_response,
-                "status": "abstained",
-                "abstain_reason": "empty_query",
-                "results": [],
-            }
-
-        if not authorized:
-            return {
-                **base_response,
-                "status": "abstained",
-                "abstain_reason": "no_authorized_candidates",
-                "results": [],
-            }
-
-        doc_tokens_list = [self._candidate_tokens(c) for c in authorized]
-        doc_freqs: Counter[str] = Counter()
-        doc_term_counts: list[Counter[str]] = []
-        for tokens in doc_tokens_list:
-            counts = Counter(tokens)
-            doc_term_counts.append(counts)
-            for term in counts:
-                doc_freqs[term] += 1
-
-        num_docs = len(authorized)
-        avg_dl = sum(len(t) for t in doc_tokens_list) / max(num_docs, 1)
-        unique_query_terms = list(dict.fromkeys(query_terms))
-        subquery_term_sets = [set(tokenize(sq, drop_stopwords=True)) for sq in subqueries]
-
-        scored: list[dict[str, Any]] = []
-        for candidate, tokens, tf_map in zip(authorized, doc_tokens_list, doc_term_counts):
-            dl = len(tokens)
-            if dl == 0:
+        for tu in tu_cau_hoi:
+            tf = dem_tu.get(tu, 0)
+            if tf == 0:
                 continue
+            tu_khop.append(tu)
+            df = tan_suat_bai[tu]
+            idf = math.log(1.0 + (tong_bai - df + 0.5) / (df + 0.5))
+            mau_so = tf + k1 * (1.0 - b + b * (len(tokens) / max(do_dai_tb, 1.0)))
+            diem += idf * ((tf * (k1 + 1.0)) / mau_so)
 
-            score = 0.0
-            matched_terms: list[str] = []
-            for term in unique_query_terms:
-                tf = tf_map.get(term, 0)
-                if tf <= 0:
-                    continue
-                matched_terms.append(term)
-                df = doc_freqs[term]
-                # BM25+ / Lucene IDF không âm khi tập ứng viên nhỏ.
-                idf = math.log(1.0 + (num_docs - df + 0.5) / (df + 0.5))
-                denom = tf + self.k1 * (1.0 - self.b + self.b * (dl / max(avg_dl, 1.0)))
-                score += idf * ((tf * (self.k1 + 1.0)) / denom)
+        # Kiểm tra độ phủ để tránh khớp nhầm 1 từ giống nhau (như "lái" và "lại")
+        tap_khop = set(tu_khop)
+        ty_le_khop = len(tap_khop) / max(len(tu_cau_hoi), 1)
+        for nhom_tu in tu_theo_y:
+            if nhom_tu:
+                ty_le_y = len(nhom_tu & tap_khop) / len(nhom_tu)
+                if ty_le_y > ty_le_khop:
+                    ty_le_khop = ty_le_y
 
-            matched_set = set(matched_terms)
-            overall_coverage = len(matched_set) / max(len(unique_query_terms), 1)
-            subquery_coverages = [
-                len(sq_terms & matched_set) / len(sq_terms)
-                for sq_terms in subquery_term_sets
-                if sq_terms
-            ]
-            best_coverage = max([overall_coverage] + subquery_coverages)
-            required_overlap = min(self.min_overlap_terms, len(unique_query_terms))
-
-            if (
-                len(matched_terms) < required_overlap
-                or best_coverage < self.min_query_coverage
-                or score < self.min_score
-            ):
-                continue
-
-            matched_subqueries = [
-                sq
-                for sq, sq_terms in zip(subqueries, subquery_term_sets)
-                if sq_terms
-                and len(sq_terms & matched_set) >= min(self.min_overlap_terms, len(sq_terms))
-                and (len(sq_terms & matched_set) / len(sq_terms)) >= self.min_query_coverage
-            ]
-
-            scored.append(
-                {
-                    "article_id": candidate["article_id"],
-                    "version_id": candidate["version_id"],
-                    "title": candidate.get("title", ""),
-                    "source_ref": candidate.get("source_ref"),
-                    "score": round(score, 4),
-                    "query_coverage": round(best_coverage, 4),
-                    "matched_terms": matched_terms,
-                    "matched_subqueries": matched_subqueries,
-                    "snippet": _build_snippet(str(candidate.get("content", "")), matched_terms),
-                }
-            )
-
-        scored.sort(key=lambda item: (-item["score"], str(item["article_id"])))
-        top_results = scored[: max(top_k, 1)]
-
-        if not top_results:
-            return {
-                **base_response,
-                "status": "abstained",
-                "abstain_reason": "below_confidence_threshold",
-                "results": [],
-            }
-
-        # Chuẩn hóa điểm tương đối trong lượt chạy làm tín hiệu tham khảo (chưa calibrated).
-        max_score = top_results[0]["score"]
-        for item in top_results:
-            item["relative_confidence"] = round(
-                min(0.99, item["score"] / max(max_score + 1.0, 1.0)),
-                4,
-            )
-
-        return {
-            **base_response,
-            "status": "proposed",
-            "abstain_reason": None,
-            "results": top_results,
-        }
-
-
-def verify_results_against_live_state(
-    run_output: dict[str, Any],
-    live_user_context: dict[str, Any],
-    live_candidates_by_article_id: dict[Any, dict[str, Any]],
-) -> dict[str, Any]:
-    """Kiểm tra lại quyền và phiên bản nguồn trước khi trả/áp kết quả AIRun (SYS-02).
-
-    Nếu người dùng mất quyền, bài bị thu hồi hoặc đã đổi published_version_id
-    sau thời điểm tạo snapshot -> đánh dấu đề nghị là `expired`.
-    """
-    if run_output.get("status") != "proposed":
-        return dict(run_output)
-
-    if not live_user_context.get("has_module_access", False):
-        return {
-            **run_output,
-            "status": "expired",
-            "expired_reasons": ["module_access_revoked"],
-            "results": [],
-        }
-
-    expired_reasons: list[str] = []
-    valid_results: list[dict[str, Any]] = []
-
-    for item in run_output.get("results", []):
-        article_id = item.get("article_id")
-        expected_version_id = item.get("version_id")
-        live_article = live_candidates_by_article_id.get(article_id)
-
-        if live_article is None:
-            expired_reasons.append(f"article_missing:{article_id}")
+        so_tu_toi_thieu = 1 if len(tu_cau_hoi) == 1 else 2
+        if len(tu_khop) < so_tu_toi_thieu or ty_le_khop < 0.3 or diem < nguong:
             continue
 
-        if live_article.get("published_version_id") != expected_version_id:
-            expired_reasons.append(f"version_changed:{article_id}")
-            continue
+        ds_ket_qua.append({
+            "article_id": bai["article_id"],
+            "version_id": bai["version_id"],
+            "title": bai.get("title", ""),
+            "score": round(diem, 4),
+            "matched_terms": tu_khop,
+            "snippet": bai.get("content", "")[:140],
+        })
 
-        ok, reason = is_candidate_authorized(live_article, live_user_context)
+    ds_ket_qua.sort(key=lambda x: (-x["score"], x["article_id"]))
+    ds_ket_qua = ds_ket_qua[:top_k]
+
+    if not ds_ket_qua:
+        return {**ket_qua_chung, "status": "abstained", "ly_do": "khong_du_do_tin_cay", "results": []}
+
+    return {**ket_qua_chung, "status": "proposed", "ly_do": None, "results": ds_ket_qua}
+
+
+def kiem_tra_lai_quyen(ket_qua, nguoi_dung_moi, ds_bai_hien_tai):
+    """Kiểm tra lại quyền và phiên bản trước khi trả kết quả (nếu đổi thì đánh dấu expired)."""
+    if ket_qua.get("status") != "proposed":
+        return dict(ket_qua)
+
+    if not nguoi_dung_moi.get("co_quyen_module", False):
+        return {**ket_qua, "status": "expired", "ly_do_het_han": ["mat_quyen_module"], "results": []}
+
+    ly_do_het_han = []
+    con_hop_le = []
+    for item in ket_qua.get("results", []):
+        article_id = item["article_id"]
+        bai_moi = ds_bai_hien_tai.get(article_id)
+        if not bai_moi:
+            ly_do_het_han.append(f"khong_con_bai:{article_id}")
+            continue
+        if bai_moi.get("published_version_id") != item["version_id"]:
+            ly_do_het_han.append(f"doi_phien_ban:{article_id}")
+            continue
+        ok, ly_do = duoc_xem(bai_moi, nguoi_dung_moi)
         if not ok:
-            expired_reasons.append(f"{reason}:{article_id}")
+            ly_do_het_han.append(f"{ly_do}:{article_id}")
             continue
+        con_hop_le.append(item)
 
-        valid_results.append(item)
+    if ly_do_het_han:
+        return {**ket_qua, "status": "expired", "ly_do_het_han": ly_do_het_han, "results": con_hop_le}
 
-    if expired_reasons:
-        return {
-            **run_output,
-            "status": "expired",
-            "expired_reasons": expired_reasons,
-            "results": valid_results,
-        }
-
-    return dict(run_output)
+    return dict(ket_qua)
