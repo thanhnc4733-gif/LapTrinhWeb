@@ -47,4 +47,27 @@ class Article extends Model
             'tag_id'
         )->withTimestamps();
     }
+    // Danh sách các phiên bản của bài tri thức
+    public function versions(): HasMany
+    {
+        return $this->hasMany(ArticleVersion::class, 'article_id');
+    }
+
+    // Phiên bản nháp hiện tại
+    public function draftVersion(): BelongsTo
+    {
+        return $this->belongsTo(ArticleVersion::class, 'draft_version_id');
+    }
+
+    // Phiên bản đang công bố
+    public function publishedVersion(): BelongsTo
+    {
+        return $this->belongsTo(ArticleVersion::class, 'published_version_id');
+    }
+
+    // Lịch sử các yêu cầu phê duyệt
+    public function approvals(): HasMany
+    {
+        return $this->hasMany(Approval::class, 'article_id');
+    }
 }

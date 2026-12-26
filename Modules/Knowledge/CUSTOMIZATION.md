@@ -36,3 +36,15 @@
 - Dữ liệu kiểm thử đã được rollback.
 - Chưa triển khai quyền bản ghi đầy đủ.
 - Chưa triển khai nội dung, phiên bản và phê duyệt bài viết.
+## KNW-APPROVAL-VERSION - Lê Quốc Trường
+
+- FR: KNW-FR-02, KNW-FR-04
+- MF: KNW-MF-02, KNW-MF-04
+- AC: KNW-AC-02, KNW-AC-04
+- Căn cứ: REQUIREMENTS.md, mục 3–6, 8, 11–12.
+- Phạm vi: nền tảng quản lý phiên bản (revision/snapshot) và luồng phê duyệt công bố bài tri thức.
+- Dữ liệu dự kiến: knowledge_article_versions, knowledge_approvals.
+- Quy tắc cốt lõi cần đảm bảo: công bố đúng snapshot đã duyệt, phát hiện xung đột phiên bản (version conflict) khi sửa sau gửi duyệt hoặc sửa đồng thời, khôi phục (restore) tạo revision mới và không khôi phục quyền đã thu hồi.
+- Điểm chính sách G0 còn chờ chốt: vai trò được gửi duyệt/duyệt cuối, có cho tự duyệt hoặc duyệt nhiều cấp không, chu kỳ rà soát bài công bố và quy tắc hiển thị citation khi bài bị lưu trữ.
+- Giữ nguyên chức năng Examples và các module khác; không thay đổi code lõi, Docker hay dependency.
+- Trạng thái: đã khởi tạo khung migration, model và quan hệ trên nhánh cá nhân; chưa chạy kiểm thử migration trên DB cục bộ và chờ review hợp đồng dữ liệu với nhóm trưởng (chưa nghiệm thu nghiệp vụ).
