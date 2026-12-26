@@ -12,7 +12,10 @@ class ArticleController
         $articles = Article::query()
             ->where('author_id', $request->user()->id)
             ->where('status', 'draft')
-            ->with('author:id,name')
+            ->with([
+                'author:id,name',
+                'draftVersion'
+            ])
             ->latest('id')
             ->paginate(15);
 

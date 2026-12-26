@@ -37,8 +37,8 @@
             </td>
 
             <td class="p-3">
-                Chưa có nội dung phiên bản
-            </td>
+    {{ $article->draftVersion?->title ?? 'Chưa có tiêu đề' }}
+</td>
 
             <td class="p-3">
                 {{ $article->author?->name ?? 'Không xác định' }}
@@ -51,7 +51,9 @@
                 </span>
             </td>
 
-            <td class="p-3">—</td>
+            <td class="p-3">
+    {{ $article->draftVersion?->version_number ?? '—' }}
+</td>
         </tr>
     @empty
         <tr>
