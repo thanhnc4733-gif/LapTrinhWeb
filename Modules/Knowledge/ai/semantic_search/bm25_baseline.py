@@ -47,28 +47,54 @@ def tach_y_cau_hoi(cau_hoi):
     return cac_y if len(cac_y) >= 2 else [cau_hoi]
 
 
+def _id_hop_le(value):
+    # ID trong JSON từ Laravel là số nguyên dương, không phải bool.
+    return type(value) is int and value > 0
+
+
+def _danh_sach_quyen(values, valid):
+    return isinstance(values, list) and all(valid(v) for v in values)
+
+
+def _ten_role(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
 def duoc_xem(bai, nguoi_dung):
-    """Kiểm tra bài đã công bố, đúng phiên bản mới nhất và người dùng có quyền xem."""
-    if not nguoi_dung.get("co_quyen_module", False):
+    """Lọc theo dữ liệu quyền do máy chủ cung cấp trước khi chấm điểm."""
+    if not isinstance(nguoi_dung, dict) or nguoi_dung.get("co_quyen_module") is not True:
         return False, "khong_co_quyen_module"
 
+    user_id = nguoi_dung.get("user_id")
+    if not _id_hop_le(user_id):
+        return False, "thieu_nguoi_dung"
+    if not isinstance(bai, dict) or not _id_hop_le(bai.get("article_id")):
+        return False, "sai_ma_bai"
     if bai.get("status") != "published":
         return False, "bai_chua_cong_bo"
 
-    if bai.get("version_id") is None or bai.get("version_id") != bai.get("published_version_id"):
+    version = bai.get("version_id")
+    published = bai.get("published_version_id")
+    if not _id_hop_le(version) or not _id_hop_le(published) or version != published:
         return False, "sai_phien_ban"
 
-    user_id = nguoi_dung.get("user_id")
-    roles = set(nguoi_dung.get("roles", []))
     pham_vi = bai.get("visibility")
     tac_gia = bai.get("author_id")
-    ds_user = set(bai.get("allowed_user_ids", []))
-    ds_role = set(bai.get("allowed_roles", []))
+    roles = nguoi_dung.get("roles", [])
+    ds_user = bai.get("allowed_user_ids", [])
+    ds_role = bai.get("allowed_roles", [])
+    if (
+        not _danh_sach_quyen(roles, _ten_role)
+        or not _danh_sach_quyen(ds_role, _ten_role)
+        or not _danh_sach_quyen(ds_user, _id_hop_le)
+        or (tac_gia is not None and not _id_hop_le(tac_gia))
+    ):
+        return False, "sai_dinh_dang_quyen"
 
     if pham_vi == "public_internal":
         return True, None
     if pham_vi == "role_restricted":
-        if user_id == tac_gia or user_id in ds_user or bool(roles & ds_role):
+        if user_id == tac_gia or user_id in ds_user or not set(roles).isdisjoint(ds_role):
             return True, None
         return False, "khong_du_role"
     if pham_vi == "private":
@@ -94,14 +120,15 @@ def loc_bai_hop_le(danh_sach_bai, nguoi_dung):
 
 def tim_kiem_bm25(cau_hoi, danh_sach_bai, nguoi_dung, top_k=5, nguong=0.35):
     """Tìm kiếm cơ bản bằng BM25 trên tập bài đã lọc quyền."""
+    if type(top_k) is not int or top_k < 1:
+        raise ValueError("top_k phải là số nguyên dương")
     cac_y = tach_y_cau_hoi(cau_hoi)
     tu_cau_hoi = list(dict.fromkeys(tach_tu(cau_hoi, bo_tu_dung=True)))
-    bai_hop_le, so_bi_loai = loc_bai_hop_le(danh_sach_bai, nguoi_dung)
+    bai_hop_le, _ = loc_bai_hop_le(danh_sach_bai, nguoi_dung)
 
     ket_qua_chung = {
         "model_version": "baseline-bm25-tuan1",
         "cac_y": cac_y,
-        "so_bai_bi_loai": so_bi_loai,
     }
 
     if not tu_cau_hoi:
@@ -115,7 +142,12 @@ def tim_kiem_bm25(cau_hoi, danh_sach_bai, nguoi_dung, top_k=5, nguong=0.35):
     tan_suat_bai = Counter()
     for bai in bai_hop_le:
         tu_tieu_de = tach_tu(bai.get("title", ""), bo_tu_dung=True)
-        tu_tag = tach_tu(" ".join([bai.get("category", "")] + bai.get("tags", [])), bo_tu_dung=True)
+        category = bai.get("category") or ""
+        tags = bai.get("tags") or []
+        if not isinstance(tags, list):
+            tags = []
+        labels = [t for t in [category, *tags] if isinstance(t, str) and t.strip()]
+        tu_tag = tach_tu(" ".join(labels), bo_tu_dung=True)
         tu_noi_dung = tach_tu(bai.get("content", ""), bo_tu_dung=True)
         tokens = (tu_tieu_de * 2) + tu_tag + tu_noi_dung
         ds_token_bai.append(tokens)
@@ -164,7 +196,7 @@ def tim_kiem_bm25(cau_hoi, danh_sach_bai, nguoi_dung, top_k=5, nguong=0.35):
             "title": bai.get("title", ""),
             "score": round(diem, 4),
             "matched_terms": tu_khop,
-            "snippet": bai.get("content", "")[:140],
+            "snippet": (bai.get("content") or "")[:140],
         })
 
     ds_ket_qua.sort(key=lambda x: (-x["score"], x["article_id"]))
@@ -181,15 +213,14 @@ def kiem_tra_lai_quyen(ket_qua, nguoi_dung_moi, ds_bai_hien_tai):
     if ket_qua.get("status") != "proposed":
         return dict(ket_qua)
 
-    if not nguoi_dung_moi.get("co_quyen_module", False):
+    if not isinstance(nguoi_dung_moi, dict) or nguoi_dung_moi.get("co_quyen_module") is not True:
         return {**ket_qua, "status": "expired", "ly_do_het_han": ["mat_quyen_module"], "results": []}
 
     ly_do_het_han = []
-    con_hop_le = []
     for item in ket_qua.get("results", []):
         article_id = item["article_id"]
         bai_moi = ds_bai_hien_tai.get(article_id)
-        if not bai_moi:
+        if not isinstance(bai_moi, dict) or bai_moi.get("article_id") != article_id:
             ly_do_het_han.append(f"khong_con_bai:{article_id}")
             continue
         if bai_moi.get("published_version_id") != item["version_id"]:
@@ -199,9 +230,8 @@ def kiem_tra_lai_quyen(ket_qua, nguoi_dung_moi, ds_bai_hien_tai):
         if not ok:
             ly_do_het_han.append(f"{ly_do}:{article_id}")
             continue
-        con_hop_le.append(item)
 
     if ly_do_het_han:
-        return {**ket_qua, "status": "expired", "ly_do_het_han": ly_do_het_han, "results": con_hop_le}
+        return {**ket_qua, "status": "expired", "ly_do_het_han": ly_do_het_han, "results": []}
 
     return dict(ket_qua)
