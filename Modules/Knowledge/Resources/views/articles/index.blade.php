@@ -4,6 +4,12 @@
 @section('title', 'Knowledge - ERP Core')
 
 @section('content')
+@if(\Modules\Knowledge\Services\DraftWorkflow::allowed(auth()->user()))
+    <div class="flex justify-end mb-4">
+        <a class="rounded-lg bg-indigo-600 px-5 py-3 text-sm font-semibold text-white hover:bg-indigo-700"
+           href="{{ route('knowledge.drafts.create') }}">+ Tạo bài tri thức</a>
+    </div>
+
     <div class="mb-8">
         <h1 class="text-3xl font-bold">
             Quản lý tri thức
@@ -37,7 +43,11 @@
             </td>
 
             <td class="p-3">
-    {{ $article->draftVersion?->title ?? 'Chưa có tiêu đề' }}
+    @if($article->draft_version_id && !$article->published_version_id && $article->status === 'draft')
+                            <a class="text-indigo-700 underline" href="{{ route('knowledge.drafts.show', ['id' => $article->id]) }}">{{ $article->draftVersion?->title ?? 'Chưa có tiêu đề' }}</a>
+                        @else
+                            {{ $article->draftVersion?->title ?? 'Chưa có tiêu đề' }}
+                        @endif
 </td>
 
             <td class="p-3">
@@ -72,4 +82,7 @@
 </div>
 
     </div>
+@else
+    <p>Bạn chưa có quyền soạn bản nháp.</p>
+@endif
 @endsection
