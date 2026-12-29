@@ -1008,3 +1008,212 @@ của giảng viên trong những tuần tiếp theo.
 **Phiên bản tài liệu:** 1.0
 
 **Trạng thái:** Hoàn thành nền tảng tuần 1, tiếp tục phát triển.
+
+## Tuần 2 · Bản nháp cá nhân (KNW-MF-01)
+
+- KNW-FR-01 / KNW-RQ-CORE-01. Soạn bài gốc, chọn danh mục hoạt động, dùng Markdown, xem trước, lưu và sửa. Tham khảo [Odoo 18 Knowledge](https://www.odoo.com/documentation/18.0/applications/productivity/knowledge.html).
+- Cần cả access Knowledge và knowledge.articles.write. Super admin dùng Gate hiện có. Không cấp quyền tự động. Giới hạn bài chưa công bố do chính tài khoản tạo. Chưa mở quyền đóng góp theo từng chủ đề hay doanh nghiệp. Danh mục đang hoạt động được coi là dùng chung trong bản thử.
+- Tạo v1, sửa sinh phiên bản mới, ghi lý do và sự kiện trong cùng transaction. Mã UUID của biểu mẫu chống lưu trùng theo tài khoản. Mã cũ với dữ liệu khác hoặc sửa từ phiên bản cũ trả 409. Nếu có yêu cầu đang chờ duyệt thì chặn sửa. Khi tích hợp, luồng gửi duyệt cũng cần khóa cùng dòng bài và kiểm tra lại draft_version_id.
+- Migration bổ sung 2026_12_29_000001_create_knowledge_draft_events_table.php chạy sau các migration tuần 1. Bảng ghi sự kiện tham chiếu phiên bản và tác giả, giữ mã danh mục tại thời điểm lưu. Mã băm snapshot dùng JSON của [category_id, title, content] theo thứ tự. Không dùng mã này làm chứng cứ phê duyệt.
+- Chạy trên Docker MySQL cục bộ bằng lệnh docker compose --profile mysql exec -T app php Modules/Knowledge/Tests/draft_workflow_smoke.php sau migration. Dữ liệu thử được rollback. Kiểm tra thêm hai phiên đăng nhập trên trình duyệt, tab cũ, tải lại trang và danh sách theo tác giả.
+- Chưa nghiệm thu đầy đủ KNW-AC-01. Cần thử tìm kiếm sau tích hợp, quyền chủ đề, cây bài, nguồn có kiểm tra quyền và tệp riêng tư. Hiện chỉ hiển thị nhãn liên kết và ảnh. Chưa gửi duyệt, công bố hay gọi AI từ trang này.
+
+## Bước 12 · Nguồn của bản nháp và tệp riêng tư
+
+- KNW-FR-01 / KNW-MF-01 / KNW-AC-01 / KNW-RQ-CORE-01. Căn cứ mục 6 và 12 trong REQUIREMENTS.md của Knowledge, tham khảo [Odoo 18 Knowledge](https://www.odoo.com/documentation/18.0/applications/productivity/knowledge.html).
+- Phạm vi thử nghiệm trên nhánh nhóm, MySQL 8 local. Người có quyền soạn chỉ thao tác trên bản nháp của mình. Kiểm tra quyền tại máy chủ mỗi lần tải. Tệp phiên bản cũ không tải được bằng URL của phiên bản mới.
+- Migration 2026_12_29_000002_create_knowledge_version_sources.php tạo knowledge_draft_files và knowledge_version_sources. Khóa ngoại ghép đảm bảo đúng bài. Tệp nhỏ lưu một lần dưới dạng Base64 trong DB riêng của module, không tạo URL công khai. Base64 không mã hóa bảo mật. Tệp được giữ theo lịch sử phiên bản. Không sửa dữ liệu cũ. Bản cũ không có bản ghi nguồn sẽ hiện nhắc bổ sung.
+- Xem trước ở tab mới không ghi DB. Lưu nguồn, tệp, bản nháp, hash và sự kiện trong cùng giao dịch. Khi sửa chỉ gỡ liên kết ở phiên bản mới. Không có job nền. Đối với phiên bản có nguồn, hash bổ sung URL, tên và SHA-256 của tệp theo thứ tự. Phiên bản không nguồn giữ định dạng hash cũ.
+- Giới hạn kỹ thuật thử nghiệm là 10 URL HTTPS, mỗi dòng một URL, tối đa 3 PDF/TXT, 512 KiB mỗi tệp. Chỉ kiểm tra định dạng URL, không tự truy cập website ngoài. Không nhập URL chứa token. Không có trình quét virus, chỉ dùng tệp mẫu tin cậy. Không đưa tệp lên tìm kiếm hoặc AI.
+- Chưa chốt chính sách loại bài buộc có nguồn. Tạm nhắc khi danh sách trống, không chặn lưu nháp. Chưa nối quyền hệ thống Documents, duyệt và công bố. Cần thống nhất với nhóm trước khi dùng ở môi trường chung.
+- Kiểm thử tại máy phát triển bằng php Modules/Knowledge/Tests/draft_workflow_smoke.php trong container app. Dữ liệu thử được rollback. Đối chiếu thêm hai phiên đăng nhập và hai tab, tải tệp, gỡ tệp, kiểm tra URL cũ. Không ghi nhận đạt cho tới khi có kết quả trên máy thực.
+- Nâng cấp sau 8 migration trước. Sao lưu trước khi dùng ngoài local. Khi cần phục hồi, quay về code trước bước này và giữ bảng để bảo toàn lịch sử. Chỉ chạy down khi đã sao lưu và xác nhận được phép bỏ dữ liệu nguồn. Khôi phục dữ liệu bằng bản sao lưu phù hợp.
+
+
+---
+
+# TỔNG KẾT TIẾN ĐỘ TUẦN 2 – KNOWLEDGE
+
+## 1. Thông tin triển khai
+
+- Thành viên thực hiện: Nguyễn Công Thành
+- Vai trò: Nhóm trưởng
+- Ngày cập nhật: 29/12/2026
+- Branch: feature/knowledge-draft-workflow
+- Phân hệ: Knowledge
+- Phạm vi: Quản lý bản nháp và nguồn tham khảo.
+- Môi trường: Laravel 13, PHP 8.3, MySQL 8.0, Docker.
+
+## 2. Truy vết yêu cầu
+
+| Mã yêu cầu | Nội dung | Tiến độ |
+|---|---|---|
+| KNW-FR-01 | Soạn bài tri thức có cấu trúc | Đã triển khai phần chính |
+| KNW-MF-01 | Quản lý bản nháp và nguồn tham khảo | Đã triển khai phần chính |
+| KNW-AC-01 | Ngăn người đọc truy cập bản nháp | Đạt kiểm thử URL, chờ tích hợp tìm kiếm |
+| KNW-RQ-CORE-01 | Phiên bản, nội dung và nguồn | Đang hoàn thiện |
+
+## 3. Chức năng đã triển khai
+
+### 3.1. Quản lý bài viết
+
+- Tạo bản nháp.
+- Xem danh sách bản nháp cá nhân.
+- Xem chi tiết bài viết.
+- Chỉnh sửa bản nháp.
+- Lựa chọn danh mục đang hoạt động.
+- Ghi nhận tác giả và lý do chỉnh sửa.
+
+### 3.2. Soạn thảo Markdown
+
+- Hỗ trợ tiêu đề, danh sách, bảng và ví dụ.
+- Xem trước nội dung.
+- Xử lý HTML đầu vào.
+- Không tự động tải ảnh hoặc kích hoạt liên kết trong Markdown.
+- Xem trước không ghi dữ liệu nghiệp vụ.
+
+### 3.3. Quản lý phiên bản
+
+- Tự động tạo phiên bản đầu tiên.
+- Tăng số phiên bản khi chỉnh sửa.
+- Giữ nguyên dữ liệu phiên bản cũ.
+- Kiểm tra phiên bản trước khi lưu.
+- Chặn chỉnh sửa khi bài đang chờ duyệt.
+- Sử dụng transaction để bảo đảm tính nhất quán.
+
+### 3.4. Xử lý xung đột và chống lưu trùng
+
+- Sử dụng UUID làm mã yêu cầu.
+- Kiểm tra payload_hash.
+- Chống tạo trùng bài viết và phiên bản.
+- Phát hiện chỉnh sửa đồng thời.
+- Trả HTTP 409 khi xảy ra xung đột.
+- Hiển thị thông báo tiếng Việt.
+- Giữ nội dung chưa lưu trên giao diện.
+- Hỗ trợ sao chép nội dung và mở phiên bản mới nhất.
+
+### 3.5. Nguồn tham khảo và tệp đính kèm
+
+- Hỗ trợ nhiều nguồn tham khảo HTTPS.
+- Kiểm tra định dạng và liên kết trùng.
+- Hỗ trợ tệp PDF và TXT.
+- Kiểm tra định dạng và dung lượng tệp.
+- Lưu nguồn theo từng phiên bản.
+- Kiểm tra quyền tải tài liệu tại máy chủ.
+- Cảnh báo khi chưa có nguồn.
+- Giữ lịch sử nguồn khi gỡ tệp khỏi phiên bản mới.
+
+Giới hạn thử nghiệm hiện tại:
+
+- Tối đa 10 liên kết.
+- Tối đa 3 tệp trên mỗi phiên bản.
+- Tối đa 512 KiB mỗi tệp.
+- Chưa tích hợp trình quét virus.
+- Chưa tích hợp quyền của phân hệ Documents.
+
+## 4. Cơ sở dữ liệu
+
+Bổ sung 2 migration và 3 bảng dữ liệu.
+
+| Bảng | Chức năng |
+|---|---|
+| knowledge_draft_events | Nhật ký thao tác và chống lưu trùng |
+| knowledge_draft_files | Lưu trữ nội dung tệp riêng tư |
+| knowledge_version_sources | Quản lý nguồn theo phiên bản |
+
+Tổng số migration Knowledge đã chạy trên máy phát triển: 9/9.
+
+Không chỉnh sửa migration cũ hoặc cấu trúc bảng của phân hệ khác.
+
+## 5. Phân quyền và bảo mật
+
+- Sử dụng tài khoản và hệ thống phân quyền của ERP.Core.
+- Kiểm tra quyền access Knowledge.
+- Kiểm tra quyền knowledge.articles.write.
+- Kiểm tra quyền sở hữu bản nháp.
+- Kiểm tra quyền trước khi tải tài liệu.
+- Không cấp quyền Super Admin cho tài khoản kiểm thử.
+- Không đưa mật khẩu hoặc dữ liệu xác thực lên Git.
+
+## 6. Kết quả kiểm thử
+
+| STT | Kịch bản | Kết quả |
+|---|---|---|
+| 01 | Tạo bản nháp phiên bản 1 | PASS |
+| 02 | Xem trước Markdown | PASS |
+| 03 | Chỉnh sửa và tăng phiên bản | PASS |
+| 04 | Giữ nguyên phiên bản cũ | PASS |
+| 05 | Chống lưu trùng | PASS |
+| 06 | Xung đột giữa hai tab | PASS |
+| 07 | Hiển thị giao diện HTTP 409 | PASS |
+| 08 | Chặn truy cập trái quyền qua URL bản nháp | PASS |
+| 09 | Kiểm tra danh mục không hoạt động | PASS |
+| 10 | Chặn chỉnh sửa khi đang chờ duyệt | PASS |
+| 11 | Đính kèm tài liệu | PASS |
+| 12 | Kiểm tra liên kết không hợp lệ | PASS |
+| 13 | Kiểm tra tệp vượt dung lượng | PASS |
+| 14 | Giữ lịch sử nguồn theo phiên bản | PASS |
+| 15 | Kiểm thử tự động quyền tải tệp | PASS |
+
+Kết quả trên được ghi nhận trong môi trường phát triển
+cục bộ bằng kiểm thử tự động và kiểm thử giao diện.
+
+### Minh chứng thực tế
+
+- Bài viết thử nghiệm ID 14.
+- Phiên bản đã kiểm tra: 1 đến 4.
+- Xung đột khi chỉnh sửa đồng thời trả HTTP 409.
+- Tài khoản Tester truy cập URL bản nháp trả HTTP 403.
+- Dữ liệu thử nghiệm tự động được rollback sau kiểm tra.
+
+## 7. Hướng dẫn kiểm thử
+
+Kiểm tra migration:
+
+    docker compose --profile mysql exec app php artisan migrate:status --path=Modules/Knowledge/Database/Migrations
+
+Kiểm tra route:
+
+    docker compose --profile mysql exec app php artisan route:list --path=modules/knowledge/articles
+
+Chạy smoke test trên môi trường local:
+
+    docker compose --profile mysql exec -T app php Modules/Knowledge/Tests/draft_workflow_smoke.php
+
+Kết quả mong đợi:
+
+    SOURCES SMOKE OK
+    DRAFT SMOKE OK
+
+Đường dẫn giao diện:
+
+    http://localhost:8080/modules/knowledge/articles
+
+## 8. Công việc tiếp theo
+
+- Hoàn thiện cây bài viết và kiểm tra vòng lặp.
+- Tích hợp danh mục và thẻ.
+- Tích hợp quy trình gửi duyệt, từ chối và công bố.
+- Tích hợp lịch sử và khôi phục phiên bản.
+- Kiểm tra quyền nguồn tài liệu liên phân hệ.
+- Tích hợp tìm kiếm có kiểm soát quyền.
+- Review KNW-AI-01 và KNW-AI-02.
+- Tiếp tục thực hiện yêu cầu tự xây dựng hai model AI.
+
+## 9. Phạm vi ảnh hưởng
+
+- Thay đổi source code trong Modules/Knowledge.
+- Không chỉnh sửa source code lõi ERP.Core.
+- Không chỉnh sửa source code của phân hệ khác.
+- Không thay đổi cấu hình Docker dùng chung.
+- Không tự động cấp quyền cho tài khoản khác.
+- Chưa triển khai lên môi trường chung của giảng viên.
+
+## 10. Trạng thái
+
+Đã hoàn thành phần quản lý bản nháp cá nhân,
+phiên bản cơ bản, xử lý xung đột và nguồn tham khảo
+trong phạm vi triển khai hiện tại của Nguyễn Công Thành.
+
+Các chức năng tích hợp và yêu cầu chưa hoàn thiện
+tiếp tục được theo dõi trong những giai đoạn tiếp theo.
