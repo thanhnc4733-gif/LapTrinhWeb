@@ -14,12 +14,20 @@ def messages(record):
 
 
 def parse(text):
-    """Đọc JSON từ câu trả lời. Hỏng định dạng thì trả None."""
-    try:
-        draft = json.loads(text[text.index("{"): text.rindex("}") + 1])
-    except ValueError:
+    """Không lưu JSON thô hoặc bản nháp sai định dạng."""
+    from schema import draft_valid
+    if not isinstance(text, str):
         return None
-    steps = draft.get("steps")
-    if not isinstance(steps, list) or not all(isinstance(s, dict) for s in steps):
+    try:
+        draft = json.loads(text)
+    except (ValueError, RecursionError):
+        return None
+    if not draft_valid(draft):
+        return None
+    # Không lưu bản sinh có thông tin nhạy cảm mà bộ che hiện tại nhận diện được.
+    from redact import redact
+    fields = [draft[k] for k in ("problem", "condition", "limits", "warning")]
+    fields.extend(v for step in draft["steps"] for v in step.values())
+    if any(v and redact(v)[0] != v for v in fields):
         return None
     return draft

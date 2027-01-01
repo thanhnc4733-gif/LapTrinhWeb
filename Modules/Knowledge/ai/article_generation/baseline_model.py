@@ -26,7 +26,7 @@ def main(model_dir, input_file, output_file):
         inputs = tokenizer(prompt, return_tensors="pt", add_special_tokens=False).to(device)
         output = model.generate(**inputs, max_new_tokens=512, do_sample=False)
         text = tokenizer.decode(output[0][inputs["input_ids"].shape[1]:], skip_special_tokens=True)
-        rows.append({"case_id": record["case_id"], "draft": parse(text), "raw": text})
+        rows.append({"case_id": record["case_id"], "draft": parse(text)})
     write_jsonl(output_file, rows)
 
 
