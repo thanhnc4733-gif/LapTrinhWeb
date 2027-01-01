@@ -151,7 +151,7 @@ final class ApprovalController
     public function cancel(Request $request, int $approval): Response
     {
         try {
-            $record = $this->workflow->cancel($request->user(), $approval);
+            $record = $this->workflow->cancel($request->user(), $approval, $request->only('cancel_reason'));
         } catch (HttpExceptionInterface $error) {
             return $this->handleConflict(
                 $request,

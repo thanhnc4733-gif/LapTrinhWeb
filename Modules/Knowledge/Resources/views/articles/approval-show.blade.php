@@ -64,9 +64,7 @@
     {{-- Nội dung phiên bản snapshot được trình duyệt --}}
     <div class="mt-6 bg-white border border-slate-200 rounded-xl p-6">
         <h2 class="text-sm font-semibold uppercase tracking-wide text-slate-500 mb-4">Nội dung phiên bản v{{ $version->version_number }}</h2>
-        <div class="prose max-w-none break-words">
-            {!! $html !!}
-        </div>
+@include('knowledge::articles.draft-body', ['html' => $html])
     </div>
 
     {{-- Nguồn tham chiếu gắn với đúng phiên bản trình duyệt --}}
@@ -170,6 +168,9 @@
         <form method="POST" action="{{ route('knowledge.approvals.cancel', ['approval' => $record->id]) }}"
               class="mt-6 bg-slate-50 border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
             @csrf
+            <label for="cancel_reason">Lý do hủy yêu cầu</label>
+            <input class="border rounded-lg p-2 w-full" type="text" id="cancel_reason"
+                   name="cancel_reason" required minlength="3" maxlength="500" value="{{ old('cancel_reason') }}">
             <p class="text-sm text-slate-700">Muốn chỉnh sửa thêm nội dung? Bạn có thể hủy yêu cầu đang chờ duyệt này.</p>
             <button type="submit" class="bg-slate-700 hover:bg-slate-800 text-white rounded-lg py-2 px-4 text-sm font-medium">
                 Hủy yêu cầu duyệt

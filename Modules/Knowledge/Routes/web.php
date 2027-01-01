@@ -36,7 +36,7 @@ Route::get('/modules/knowledge/articles/{id}/draft/sources/{source}',
     ->middleware(['auth', 'can:access Knowledge', 'can:knowledge.articles.write'])
     ->name('knowledge.drafts.source');
 
-// Knowledge week 3 | approval, publish, version history, diff and restore (KNW-MF-02 / KNW-MF-04)
+// Knowledge week 2 | approval, publish, version history, diff and restore (KNW-MF-02 / KNW-MF-04)
 Route::middleware(['auth', 'can:access Knowledge'])
     ->prefix('modules/knowledge')
     ->group(function () {

@@ -164,11 +164,14 @@ try {
 
     knwExpectHttp(409, fn () => $versionWorkflow->restore($author, $articleId, $v1->id, [
         'change_reason' => 'Thử khôi phục khi đang chờ duyệt',
+        'expected_draft_version_id' => $v2->id, 'expected_published_version_id' => 0,
     ]), 'Chặn khôi phục khi đang pending');
 
     // 3. Tác giả hủy yêu cầu duyệt -> quay về trạng thái draft
     knwExpectHttp(403, fn () => $approvalWorkflow->cancel($reviewer, $approval1->id), 'Người khác không được hủy yêu cầu của tác giả');
-    $cancelled = $approvalWorkflow->cancel($author, $approval1->id);
+    knwExpectValidation(fn () => $approvalWorkflow->cancel($author, $approval1->id), 'Hủy cần lý do');
+    $cancelled = $approvalWorkflow->cancel($author, $approval1->id, ['cancel_reason' => 'Bổ sung hồ sơ']);
+    knwAssert(str_contains($cancelled->fresh()->comment, 'Bổ sung hồ sơ'), 'Phải lưu lý do hủy');
     knwAssert($cancelled->decision === 'cancelled', 'Yêu cầu sau khi hủy phải ở trạng thái cancelled');
     knwAssert(ArticleVersion::query()->findOrFail($v2->id)->status === 'draft', 'v2 sau khi hủy duyệt phải quay về draft');
 
@@ -206,6 +209,11 @@ try {
     knwExpectHttp(403, fn () => $versionWorkflow->compare($stranger, $articleId, $v1->id, $v2->id),
         'Người không có quyền bị chặn đối chiếu phiên bản');
 
+    knwAssert((int) $draftWorkflow->own($author, $articleId)->draft_version_id === (int) $v2->id,
+        'Tác giả mở được bản bị từ chối để sửa');
+    knwExpectValidation(fn () => $versionWorkflow->restore($author, $articleId, $v1->id, [
+        'change_reason' => 'Thiếu phiên bản',
+    ]), 'Không được bỏ qua kiểm tra phiên bản khôi phục');
     $cmp = $versionWorkflow->compare($reviewer, $articleId, $v1->id, $v2->id);
     knwAssert($cmp['diff']['title_changed'] === true, 'Đối chiếu phải phát hiện đổi tiêu đề');
     knwAssert($cmp['diff']['stats']['added'] === 1 && $cmp['diff']['stats']['removed'] === 0, 'Đối chiếu dòng nội dung v1 -> v2 phải chính xác');
@@ -214,12 +222,12 @@ try {
     // 6. Khôi phục v1 thành bản nháp mới v3 (KNW-AC-04: không sửa v1/v2, giữ nguồn v1)
     knwExpectHttp(409, fn () => $versionWorkflow->restore($author, $articleId, $v1->id, [
         'change_reason' => 'Thử sai draft hiện hành',
-        'expected_draft_version_id' => $v1->id,
+        'expected_draft_version_id' => $v1->id, 'expected_published_version_id' => 0,
     ]), 'Sai expected_draft_version_id khi khôi phục phải trả 409');
 
     $v3 = $versionWorkflow->restore($author, $articleId, $v1->id, [
         'change_reason' => 'Khôi phục về v1 theo góp ý người duyệt',
-        'expected_draft_version_id' => $v2->id,
+        'expected_draft_version_id' => $v2->id, 'expected_published_version_id' => 0,
     ]);
     knwAssert((int) $v3->version_number === 3 && $v3->status === 'draft', 'Khôi phục phải tạo phiên bản nháp mới v3');
     knwAssert((int) $v3->restored_from_version_id === (int) $v1->id, 'v3 phải lưu vết restored_from_version_id = v1');
@@ -238,6 +246,8 @@ try {
         'expected_snapshot_hash' => str_repeat('0', 64),
     ]), 'Sai expected_snapshot_hash khi duyệt phải trả 409');
 
+    knwExpectHttp(409, fn () => $approvalWorkflow->decide($reviewer, $approval3->id, 'approved', []),
+        'Thiếu mã phiên bản khi duyệt');
     $approved3 = $approvalWorkflow->decide($reviewer, $approval3->id, 'approved', [
         'comment' => 'Đạt yêu cầu công bố',
         'expected_snapshot_hash' => $v3->snapshot_hash,
@@ -249,6 +259,12 @@ try {
     knwExpectHttp(409, fn () => $approvalWorkflow->publish($publisher, $articleId, $v2->id),
         'Không được công bố phiên bản bị từ chối/chưa duyệt (409)');
 
+    knwExpectHttp(409, fn () => $approvalWorkflow->publish($publisher, $articleId, $v3->id),
+        'Thiếu mã phiên bản khi công bố');
+    DB::table('knowledge_article_versions')->where('id', $v3->id)->update(['title' => 'Đã thay đổi']);
+    knwExpectHttp(409, fn () => $approvalWorkflow->publish($publisher, $articleId, $v3->id,
+        ['expected_snapshot_hash' => $v3->snapshot_hash]), 'Dữ liệu đã khác mã snapshot');
+    DB::table('knowledge_article_versions')->where('id', $v3->id)->update(['title' => $v3->title]);
     $publishedV3 = $approvalWorkflow->publish($publisher, $articleId, $v3->id, [
         'expected_snapshot_hash' => $v3->snapshot_hash,
     ]);
@@ -260,7 +276,7 @@ try {
     // 8. Khôi phục v2 sau khi đã có bản công bố -> công bố v4 -> v3 chuyển sang superseded
     $v4 = $versionWorkflow->restore($author, $articleId, $v2->id, [
         'change_reason' => 'Khôi phục v2 để chuẩn bị bản cập nhật tiếp theo',
-        'expected_draft_version_id' => 0,
+        'expected_draft_version_id' => 0, 'expected_published_version_id' => $v3->id,
     ]);
     $articleWithDraftV4 = Article::query()->findOrFail($articleId);
     knwAssert((int) $articleWithDraftV4->published_version_id === (int) $v3->id && $articleWithDraftV4->status === 'published',
@@ -270,14 +286,34 @@ try {
         'idempotency_key' => (string) Str::uuid(),
         'base_version_id' => $v4->id,
     ]);
-    $approvalWorkflow->decide($reviewer, $approval4->id, 'approved', ['comment' => 'Duyệt v4']);
-    $approvalWorkflow->publish($publisher, $articleId, $v4->id);
+    $approvalWorkflow->decide($reviewer, $approval4->id, 'approved', ['comment' => 'Duyệt v4', 'expected_snapshot_hash' => $v4->snapshot_hash]);
+    $approvalWorkflow->publish($publisher, $articleId, $v4->id, ['expected_snapshot_hash' => $v4->snapshot_hash]);
 
     knwAssert(ArticleVersion::query()->findOrFail($v3->id)->status === 'superseded', 'Bản công bố cũ v3 phải chuyển sang superseded');
     knwAssert(ArticleVersion::query()->findOrFail($v4->id)->status === 'published', 'v4 phải ở trạng thái published');
     knwAssert((int) Article::query()->findOrFail($articleId)->published_version_id === (int) $v4->id,
         'Article phải cập nhật published_version_id sang v4');
 
+    // Một bài đang công bố vẫn có thể có nháp riêng, không thay đổi bản độc giả đang đọc.
+    knwExpectHttp(409, fn () => $versionWorkflow->restore($author, $articleId, $v2->id, [
+        'change_reason' => 'Thử thẻ cũ trước lúc công bố',
+        'expected_draft_version_id' => 0, 'expected_published_version_id' => $v3->id,
+    ]), 'Phát hiện phiên bản công bố đã đổi kể cả khi không có nháp');
+    $v5 = $versionWorkflow->restore($author, $articleId, $v1->id, [
+        'change_reason' => 'Tạo nháp mới',
+        'expected_draft_version_id' => 0, 'expected_published_version_id' => $v4->id,
+    ]);
+    $draftWorkflow->save($author, $articleId, [
+        'request_key' => (string) Str::uuid(), 'base_version_id' => $v5->id,
+        'category_id' => $categoryId, 'title' => 'Bản sửa v6',
+        'content' => 'Nội dung chỉ tác giả đang sửa', 'change_reason' => 'Sửa sau công bố',
+    ]);
+    $latest = Article::query()->findOrFail($articleId);
+    knwAssert($latest->status === 'published' && (int) $latest->published_version_id === (int) $v4->id
+        && (int) $latest->draftVersion->version_number === 6, 'Sửa nháp phải giữ bản công bố');
+    $draftTemplate = file_get_contents(__DIR__.'/../Resources/views/articles/draft-show.blade.php');
+    knwAssert(substr_count($draftTemplate, '@extends(') === 1
+        && substr_count($draftTemplate, 'knowledge.approvals.submit') === 1, 'Chỉ có một layout và một form gửi');
     echo "APPROVAL VERSION WORKFLOW SMOKE OK\n";
 } finally {
     DB::rollBack();

@@ -134,6 +134,9 @@
                 @endif
 
                 {{-- Nút gửi duyệt trực tiếp nếu là bản nháp hiện hành của tác giả --}}
+                @if($isOwnAuthor && $isCurrentDraft && in_array($ver->status, ['draft', 'rejected'], true) && !$pendingApproval)
+                    <a class="underline text-indigo-700" href="{{ route('knowledge.drafts.edit', ['id' => $article->id]) }}">Sửa thành phiên bản mới</a>
+                @endif
                 @if($isOwnAuthor && $isCurrentDraft && $ver->status === 'draft' && !$pendingApproval)
                     <form method="POST" action="{{ route('knowledge.approvals.submit', ['id' => $article->id]) }}"
                           class="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center gap-2">
@@ -171,6 +174,7 @@
                           class="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center gap-2">
                         @csrf
                         <input type="hidden" name="expected_draft_version_id" value="{{ $article->draft_version_id ?? 0 }}">
+                        <input type="hidden" name="expected_published_version_id" value="{{ $article->published_version_id ?? 0 }}">
                         <input type="text" name="change_reason" required minlength="3" maxlength="500"
                                class="flex-1 min-w-[220px] rounded-lg border border-slate-300 px-3 py-2 text-sm"
                                placeholder="Nhập lý do khôi phục phiên bản v{{ $ver->version_number }}...">

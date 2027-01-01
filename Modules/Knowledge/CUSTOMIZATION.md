@@ -1217,3 +1217,11 @@ trong phạm vi triển khai hiện tại của Nguyễn Công Thành.
 
 Các chức năng tích hợp và yêu cầu chưa hoàn thiện
 tiếp tục được theo dõi trong những giai đoạn tiếp theo.
+
+## Tuần 2 — rà soát PR #7 (KNW-MF-02, KNW-MF-04)
+
+- Giữ một layout cho bản nháp. Thêm đường vào hàng chờ và lịch sử của tác giả. Bản bị từ chối có thể chỉnh sửa thành phiên bản mới mà vẫn giữ góp ý của người duyệt.
+- Hủy cần lý do. Duyệt và công bố so khớp snapshot của nội dung, danh mục và nguồn. Nếu mã bị thiếu hoặc cũ, mở lại yêu cầu. Bản cũ không có mã hợp lệ cần hủy và lưu phiên bản mới.
+- Khôi phục kiểm tra cả mã nháp và mã công bố. Tác giả sửa nháp sau công bố vẫn giữ nguyên bản đang phục vụ. Danh mục dùng chung ở cấp bài nên tạm khóa đổi danh mục khi đã công bố.
+- Chạy draft_workflow_smoke.php và approval_version_workflow_smoke.php trên MySQL local. Kiểm tra giao diện với tác giả, người duyệt và người công bố riêng. Không tự cấp quyền cho tài khoản.
+- Phần này chưa triển khai chỉ mục tìm kiếm, quyền Documents hoặc lịch công bố tự động.

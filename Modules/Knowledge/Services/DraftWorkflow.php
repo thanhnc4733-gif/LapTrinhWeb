@@ -21,13 +21,13 @@ final class DraftWorkflow
     {
         abort_unless(self::allowed($user), 403);
         $q = Article::query()->whereKey($id)->where('author_id', $user->getKey())
-            ->where('status', 'draft')->whereNull('published_version_id');
+            ->whereIn('status', ['draft', 'rejected', 'published'])->whereNotNull('draft_version_id');
         if ($lock) {
             $q->lockForUpdate();
         }
         $article = $q->firstOrFail();
         $version = ArticleVersion::query()->where('article_id', $id)
-            ->whereKey($article->draft_version_id)->where('status', 'draft')->firstOrFail();
+            ->whereKey($article->draft_version_id)->whereIn('status', ['draft', 'rejected'])->firstOrFail();
         return $article->setRelation('draftVersion', $version);
     }
 
@@ -108,12 +108,16 @@ final class DraftWorkflow
                     abort_if(DB::table('knowledge_approvals')->where('article_id', $id)
                         ->where('decision', 'pending')->exists(), 409, 'Bài đang chờ duyệt.');
                 }
+                // Danh mục hiện dùng chung ở cấp bài. Tránh đổi phạm vi của bản đang công bố.
+                if ($article->published_version_id !== null && (int) $article->category_id !== $data['category_id']) {
+                    throw ValidationException::withMessages(['category_id' => 'Hãy giữ danh mục của bản đang công bố.']);
+                }
                 $this->checkCategory($data['category_id'], true);
                 // Đọc tệp từ phiên bản đã khóa, sau khi đã kiểm tra xung đột 409.
                 $sources = DraftSources::merge(DraftSources::current($id === null ? null : $article), $data['sources']);
                 $article->author_id = $actor;
                 $article->category_id = $data['category_id'];
-                $article->status = 'draft';
+                $article->status = $article->published_version_id === null ? 'draft' : 'published';
                 if ($id === null) {
                     $article->saveOrFail();
                 }

@@ -150,12 +150,12 @@ final class ApprovalWorkflow
     /**
      * Tác giả hủy yêu cầu đang chờ duyệt để quay lại chỉnh sửa bản nháp.
      */
-    public function cancel(User $author, int $approvalId): Approval
+    public function cancel(User $author, int $approvalId, array $input = []): Approval
     {
         abort_unless(self::canWrite($author), 403);
         $actorId = (int) $author->getKey();
 
-        return DB::transaction(function () use ($actorId, $approvalId) {
+        return DB::transaction(function () use ($actorId, $approvalId, $input) {
             $approval = Approval::query()->whereKey($approvalId)->lockForUpdate()->firstOrFail();
             $article = Article::query()->whereKey($approval->article_id)->lockForUpdate()->firstOrFail();
 
@@ -173,6 +173,13 @@ final class ApprovalWorkflow
                 ->lockForUpdate()
                 ->firstOrFail();
 
+            abort_unless((int) $article->draft_version_id === (int) $version->id
+                && $version->status === 'pending_review', 409, 'Phiên bản chờ duyệt đã thay đổi.');
+            $reason = $input['cancel_reason'] ?? null;
+            $validated = Validator::make(['cancel_reason' => is_string($reason) ? trim($reason) : null],
+                ['cancel_reason' => ['required', 'string', 'min:3', 'max:500']],
+                ['cancel_reason.required' => 'Hãy ghi lý do hủy yêu cầu.'])->validate();
+            $approval->comment = trim(($approval->comment ?? '')."\nLý do hủy: ".$validated['cancel_reason']);
             $approval->decision = 'cancelled';
             $approval->decided_at = now();
             $approval->saveOrFail();
@@ -240,13 +247,7 @@ final class ApprovalWorkflow
                 'Phiên bản gửi duyệt không còn khớp trạng thái chờ duyệt.'
             );
 
-            if ($version->snapshot_hash !== null && $expectedHash !== null) {
-                abort_unless(
-                    hash_equals($version->snapshot_hash, $expectedHash),
-                    409,
-                    'Mã kiểm chứng phiên bản không khớp. Hãy tải lại trang trước khi quyết định.'
-                );
-            }
+            $this->checkSnapshot($article, $version, $expectedHash);
 
             if ($decision === 'approved') {
                 $this->checkActiveCategory($article->category_id);
@@ -254,7 +255,8 @@ final class ApprovalWorkflow
 
             $approval->reviewer_id = $reviewerId;
             $approval->decision = $decision;
-            $approval->comment = $comment;
+            $approval->comment = $approval->comment === null ? $comment
+                : trim('Ghi chú gửi duyệt: '.$approval->comment."\nPhản hồi: ".($comment ?? 'Đã duyệt'));
             $approval->decided_at = now();
             $approval->saveOrFail();
 
@@ -303,13 +305,7 @@ final class ApprovalWorkflow
                 'Chỉ được công bố đúng phiên bản hiện hành đã được phê duyệt.'
             );
 
-            if ($version->snapshot_hash !== null && $expectedHash !== null) {
-                abort_unless(
-                    hash_equals($version->snapshot_hash, $expectedHash),
-                    409,
-                    'Nội dung phiên bản không khớp mã kiểm chứng đã duyệt.'
-                );
-            }
+            $this->checkSnapshot($article, $version, $expectedHash);
 
             $validApproval = Approval::query()
                 ->where('article_id', $article->id)
@@ -343,5 +339,18 @@ final class ApprovalWorkflow
 
             return $version;
         }, 3);
+    }
+
+    // So khớp với dữ liệu thật trong giao dịch, kể cả liên kết và mô tả tệp.
+    private function checkSnapshot(Article $article, ArticleVersion $version, ?string $expected): void
+    {
+        $actual = DraftSources::snapshot([
+            'category_id' => (int) $article->category_id,
+            'title' => $version->title,
+            'content' => $version->content,
+        ], DraftSources::current($article));
+        abort_unless(is_string($expected) && is_string($version->snapshot_hash)
+            && hash_equals($version->snapshot_hash, $expected) && hash_equals($actual, $expected),
+            409, 'Thiếu mã phiên bản hoặc nội dung đã đổi. Hãy mở lại yêu cầu duyệt.');
     }
 }

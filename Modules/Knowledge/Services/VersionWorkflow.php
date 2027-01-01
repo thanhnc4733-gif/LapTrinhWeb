@@ -146,7 +146,8 @@ final class VersionWorkflow
 
         $data = Validator::make($input, [
             'change_reason' => ['required', 'string', 'min:3', 'max:500'],
-            'expected_draft_version_id' => ['nullable', 'integer', 'min:0'],
+            'expected_draft_version_id' => ['required', 'integer', 'min:0'],
+            'expected_published_version_id' => ['required', 'integer', 'min:0'],
         ], [
             'change_reason.required' => 'Hãy ghi lý do khôi phục phiên bản.',
             'change_reason.min' => 'Lý do khôi phục cần tối thiểu :min ký tự.',
@@ -161,14 +162,11 @@ final class VersionWorkflow
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            if (array_key_exists('expected_draft_version_id', $data) && $data['expected_draft_version_id'] !== null) {
-                $currentDraft = $article->draft_version_id === null ? 0 : (int) $article->draft_version_id;
-                abort_if(
-                    $currentDraft !== (int) $data['expected_draft_version_id'],
-                    409,
-                    'Bản nháp hiện tại đã thay đổi. Hãy tải lại lịch sử phiên bản trước khi khôi phục.'
-                );
-            }
+            // Sau khi công bố, draft có thể trở về null. Kiểm tra cả hai con trỏ.
+            abort_if((int) $article->draft_version_id !== (int) $data['expected_draft_version_id']
+                || (int) $article->published_version_id !== (int) $data['expected_published_version_id'],
+                409, 'Bản nháp hoặc bản công bố đã đổi. Hãy tải lại lịch sử.');
+            abort_if($article->status === 'archived', 409, 'Bài đã lưu trữ.');
 
             abort_if(
                 Approval::query()->where('article_id', $article->id)->where('decision', 'pending')->exists(),
